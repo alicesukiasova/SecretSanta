@@ -1,0 +1,80 @@
+// Run: node dev/test.js
+const assert = require('assert');
+const { loadBackend } = require('./fake-google');
+
+let passed = 0;
+function test(name, fn) { fn(); passed++; console.log('✓', name); }
+
+test('pairs: nobody gets themselves, everybody picked once (1000 rounds, 3..15 players)', () => {
+  const b = loadBackend();
+  for (let round = 0; round < 1000; round++) {
+    const n = 3 + (round % 13);
+    const tokens = Array.from({ length: n }, (_, i) => 't' + i);
+    const pairs = b.ctx.makePairs_(tokens);
+    const receivers = Object.values(pairs);
+    assert.strictEqual(Object.keys(pairs).length, n);
+    assert.strictEqual(new Set(receivers).size, n);
+    for (const g of tokens) assert.notStrictEqual(pairs[g], g);
+  }
+});
+
+test('register checks fields and names', () => {
+  const b = loadBackend();
+  assert.strictEqual(b.call({ action: 'register', name: '', gender: 'girl', gift: 'x' }).error, 'fields');
+  assert.strictEqual(b.call({ action: 'register', name: 'Nino', gender: 'cat', gift: 'x' }).error, 'fields');
+  assert.ok(b.call({ action: 'register', name: 'Nino', gender: 'girl', gift: 'წიგნები' }).ok);
+  assert.strictEqual(b.call({ action: 'register', name: ' nino ', gender: 'girl', gift: 'x' }).error, 'nameTaken');
+  assert.strictEqual(b.call({ action: 'register', name: 'Алиса', gender: 'girl', gift: 'x' }).error, 'nameTaken');
+});
+
+test('Alisa.s becomes host, shown as Алиса; second Alisa.s refused', () => {
+  const b = loadBackend();
+  const r = b.call({ action: 'register', name: 'Alisa.s', gender: 'girl', gift: 'სლაიმი' });
+  assert.ok(r.ok);
+  const s = b.call({ action: 'status', token: r.token });
+  assert.strictEqual(s.me.isHost, true);
+  assert.strictEqual(s.me.name, 'Алиса');
+  assert.strictEqual(b.call({ action: 'register', name: 'alisa.S', gender: 'girl', gift: 'x' }).error, 'nameTaken');
+});
+
+test('only host can start, needs 3 players, then each sees only own receiver', () => {
+  const b = loadBackend();
+  const host = b.call({ action: 'register', name: 'Alisa.s', gender: 'girl', gift: 'A' }).token;
+  const p1 = b.call({ action: 'register', name: 'Luka', gender: 'boy', gift: 'B' }).token;
+  assert.strictEqual(b.call({ action: 'start', token: host }).error, 'tooFew');
+  const p2 = b.call({ action: 'register', name: 'Nino', gender: 'girl', gift: 'C' }).token;
+  assert.strictEqual(b.call({ action: 'start', token: p1 }).error, 'notHost');
+  assert.strictEqual(b.call({ action: 'status', token: p1 }).names, undefined, 'players do not see the list');
+  assert.ok(b.call({ action: 'start', token: host }).ok);
+  assert.strictEqual(b.call({ action: 'start', token: host }).error, 'started');
+  assert.strictEqual(b.call({ action: 'register', name: 'Late', gender: 'boy', gift: 'x' }).error, 'started');
+
+  const tokens = [host, p1, p2];
+  const got = tokens.map((t) => b.call({ action: 'status', token: t }));
+  const names = got.map((s) => s.receiver.name);
+  assert.strictEqual(new Set(names).size, 3);
+  got.forEach((s) => assert.notStrictEqual(s.receiver.name, s.me.name));
+  assert.ok(names.includes('Алиса'));
+  assert.ok(!JSON.stringify(got).includes('Alisa.s'));
+});
+
+test('unknown token -> notFound; resetGame wipes everything', () => {
+  const b = loadBackend();
+  b.call({ action: 'register', name: 'Nino', gender: 'girl', gift: 'C' });
+  assert.strictEqual(b.call({ action: 'status', token: 'nope' }).error, 'notFound');
+  b.ctx.resetGame();
+  assert.strictEqual(Object.keys(b.store).length, 0);
+  assert.strictEqual(b.sheetRows.length, 0);
+});
+
+test('pairs never reach the sheet', () => {
+  const b = loadBackend();
+  const host = b.call({ action: 'register', name: 'Alisa.s', gender: 'girl', gift: 'A' }).token;
+  b.call({ action: 'register', name: 'Luka', gender: 'boy', gift: 'B' });
+  b.call({ action: 'register', name: 'Nino', gender: 'girl', gift: 'C' });
+  b.call({ action: 'start', token: host });
+  assert.strictEqual(b.sheetRows.length, 3);
+  b.sheetRows.forEach((r) => assert.strictEqual(r.length, 4));
+});
+
+console.log(`\nAll ${passed} tests passed 🎄`);

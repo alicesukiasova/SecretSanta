@@ -1,0 +1,201 @@
+/**
+ * საიდუმლო სანტა — სერვერი (Google Apps Script)
+ * Secret Santa backend.
+ *
+ * Players are kept in Script Properties (hidden from the sheet).
+ * The sheet "მოთამაშეები" only shows who registered: name, girl/boy, gift.
+ * The pairs are never written to the sheet, so nobody can peek.
+ */
+
+var HOST_SECRET_NAME = 'alisa.s';   // compared in lower case
+var HOST_DISPLAY_NAME = 'Алиса';
+var MIN_PLAYERS = 3;
+var SHEET_NAME = 'მოთამაშეები';
+var MAX_NAME = 40;
+var MAX_GIFT = 100;
+
+function doPost(e) {
+  var result;
+  try {
+    var req = JSON.parse(e.postData.contents);
+    result = handle_(req);
+  } catch (err) {
+    result = { ok: false, error: 'server' };
+  }
+  return ContentService.createTextOutput(JSON.stringify(result))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet() {
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, hello: 'საიდუმლო სანტა' }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function handle_(req) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    if (req.action === 'register') return register_(req);
+    if (req.action === 'status') return status_(req);
+    if (req.action === 'start') return start_(req);
+    return { ok: false, error: 'unknown' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ---------- storage ----------
+
+function props_() { return PropertiesService.getScriptProperties(); }
+
+function loadPlayers_() {
+  var all = props_().getProperties();
+  var players = [];
+  for (var key in all) {
+    if (key.indexOf('player:') === 0) players.push(JSON.parse(all[key]));
+  }
+  players.sort(function (a, b) { return a.order - b.order; });
+  return players;
+}
+
+function getPlayer_(token) {
+  if (!token || typeof token !== 'string') return null;
+  var raw = props_().getProperty('player:' + token);
+  return raw ? JSON.parse(raw) : null;
+}
+
+function isStarted_() { return props_().getProperty('started') === '1'; }
+
+function clean_(s, max) {
+  return String(s || '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+// ---------- actions ----------
+
+function register_(req) {
+  if (isStarted_()) return { ok: false, error: 'started' };
+
+  var name = clean_(req.name, MAX_NAME);
+  var gender = req.gender === 'girl' || req.gender === 'boy' ? req.gender : '';
+  var gift = clean_(req.gift, MAX_GIFT);
+  if (!name || !gender || !gift) return { ok: false, error: 'fields' };
+
+  var players = loadPlayers_();
+  var isHost = name.toLowerCase() === HOST_SECRET_NAME;
+
+  if (isHost) {
+    // Only the first phone that uses the secret name becomes the host.
+    for (var i = 0; i < players.length; i++) {
+      if (players[i].isHost) return { ok: false, error: 'nameTaken' };
+    }
+    name = HOST_DISPLAY_NAME;
+  } else if (name.toLowerCase() === HOST_DISPLAY_NAME.toLowerCase()) {
+    return { ok: false, error: 'nameTaken' };  // "Алиса" is kept for the host
+  }
+
+  for (var j = 0; j < players.length; j++) {
+    if (players[j].name.toLowerCase() === name.toLowerCase()) {
+      return { ok: false, error: 'nameTaken' };
+    }
+  }
+
+  var player = {
+    token: Utilities.getUuid(),
+    name: name,
+    gender: gender,
+    gift: gift,
+    isHost: isHost,
+    order: new Date().getTime()
+  };
+  props_().setProperty('player:' + player.token, JSON.stringify(player));
+  addToSheet_(player);
+
+  return { ok: true, token: player.token };
+}
+
+function status_(req) {
+  var me = getPlayer_(req.token);
+  if (!me) return { ok: false, error: 'notFound' };
+
+  var started = isStarted_();
+  var res = {
+    ok: true,
+    me: { name: me.name, gender: me.gender, gift: me.gift, isHost: me.isHost },
+    started: started
+  };
+
+  if (me.isHost) {
+    var players = loadPlayers_();
+    res.count = players.length;
+    res.names = players.map(function (p) { return p.name; });
+    res.minPlayers = MIN_PLAYERS;
+  }
+
+  if (started) {
+    var receiver = getPlayer_(props_().getProperty('giftFor:' + me.token));
+    if (receiver) {
+      res.receiver = { name: receiver.name, gender: receiver.gender, gift: receiver.gift };
+    }
+  }
+  return res;
+}
+
+function start_(req) {
+  var me = getPlayer_(req.token);
+  if (!me || !me.isHost) return { ok: false, error: 'notHost' };
+  if (isStarted_()) return { ok: false, error: 'started' };
+
+  var players = loadPlayers_();
+  if (players.length < MIN_PLAYERS) return { ok: false, error: 'tooFew' };
+
+  var pairs = makePairs_(players.map(function (p) { return p.token; }));
+  var toSave = { started: '1' };
+  for (var giver in pairs) toSave['giftFor:' + giver] = pairs[giver];
+  props_().setProperties(toSave);
+
+  return { ok: true };
+}
+
+/**
+ * Shuffle everyone into one big circle; each person gives to the next one.
+ * So nobody gets themselves and everybody is picked exactly once.
+ */
+function makePairs_(tokens) {
+  var list = tokens.slice();
+  for (var i = list.length - 1; i > 0; i--) {
+    var k = Math.floor(Math.random() * (i + 1));
+    var t = list[i]; list[i] = list[k]; list[k] = t;
+  }
+  var pairs = {};
+  for (var n = 0; n < list.length; n++) {
+    pairs[list[n]] = list[(n + 1) % list.length];
+  }
+  return pairs;
+}
+
+// ---------- sheet (only for looking, no secrets) ----------
+
+function sheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(SHEET_NAME);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_NAME);
+    sh.appendRow(['სახელი', 'გოგო / ბიჭი', 'საჩუქარი', 'დრო']);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function addToSheet_(p) {
+  sheet_().appendRow([p.name, p.gender === 'girl' ? 'გოგო' : 'ბიჭი', p.gift, new Date()]);
+}
+
+/**
+ * Run this by hand from the Apps Script editor to wipe everything
+ * and play a new game.
+ */
+function resetGame() {
+  props_().deleteAllProperties();
+  var sh = sheet_();
+  if (sh.getLastRow() > 1) sh.deleteRows(2, sh.getLastRow() - 1);
+}
