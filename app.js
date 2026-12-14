@@ -3,6 +3,7 @@
 
   var API = window.SECRET_SANTA_API || '';
   var TOKEN_KEY = 'secretSantaToken';
+  var NAME_KEY = 'secretSantaName';
   var POLL_MS = 15000;
 
   // ---------- texts (Georgian) ----------
@@ -34,7 +35,7 @@
     likes: 'უყვარს: ',
     secret: '🤫 ეს საიდუმლოა! არავის უთხრა.',
     refresh: 'განახლება 🔄',
-    myLink: 'შეინახე შენი პირადი ბმული — მისით შენს სანტას სხვა ბრაუზერიდანაც ნახავ:',
+    myLink: 'შენი პირადი ბმული — მისით შედეგს ნებისმიერი ტელეფონიდან ნახავ:',
     copy: 'ბმულის კოპირება 📋',
     copied: 'დაკოპირდა! ✅',
     shareTitle: 'ეს ბმული გაუგზავნე ყველა მოთამაშეს:',
@@ -45,6 +46,7 @@
       started: 'თამაში უკვე დაიწყო, რეგისტრაცია დასრულდა 🎄',
       tooFew: 'საჭიროა მინიმუმ 3 მოთამაშე',
       notHost: 'მხოლოდ წამყვანს შეუძლია თამაშის დაწყება',
+      notFound: 'ასეთი მოთამაშე ვერ მოიძებნა 🤔',
       network: 'კავშირის შეცდომა. სცადე თავიდან 🔄',
       server: 'რაღაც შეცდომა მოხდა. სცადე თავიდან 🔄',
       notReady: 'თამაში ჯერ არ არის მომზადებული ⚙️'
@@ -112,27 +114,49 @@
 
   function errText(code) { return T.errors[code] || T.errors.server; }
 
-  function getToken() {
-    var fromUrl = new URLSearchParams(location.search).get('me');
-    if (fromUrl) {
-      localStorage.setItem(TOKEN_KEY, fromUrl);
-      return fromUrl;
+  // The private link is the nickname: …/?me=Nino
+  // The hidden token stays on this phone only; the server needs it for the host's Start button.
+  var OLD_TOKEN_LINK = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+
+  function nameKey(s) { return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+  function urlMe() { return new URLSearchParams(location.search).get('me') || ''; }
+
+  function who() {
+    var me = urlMe();
+    var token = localStorage.getItem(TOKEN_KEY) || '';
+    var name = localStorage.getItem(NAME_KEY) || '';
+    if (me && OLD_TOKEN_LINK.test(me)) {   // links from the first version
+      localStorage.setItem(TOKEN_KEY, me);
+      return { name: '', token: me };
     }
-    return localStorage.getItem(TOKEN_KEY);
+    return { name: me || name, token: token };
   }
 
-  function saveToken(token) {
+  function setUrlName(name) {
+    history.replaceState(null, '', name ? location.pathname + '?me=' + encodeURIComponent(name) : location.pathname);
+  }
+
+  function rememberMe(token, name) {
     localStorage.setItem(TOKEN_KEY, token);
-    history.replaceState(null, '', location.pathname + '?me=' + encodeURIComponent(token));
+    localStorage.setItem(NAME_KEY, name);
+    setUrlName(name);
   }
 
-  function forgetToken() {
+  function forgetMe() {
     localStorage.removeItem(TOKEN_KEY);
-    history.replaceState(null, '', location.pathname);
+    localStorage.removeItem(NAME_KEY);
+    setUrlName('');
+  }
+
+  function statusRequest(id) {
+    var req = { action: 'status' };
+    if (id.name) req.name = id.name;
+    if (id.token) req.token = id.token;
+    return req;
   }
 
   function gameLink() { return location.origin + location.pathname; }
-  function myLink(token) { return gameLink() + '?me=' + encodeURIComponent(token); }
+  function myLink(name) { return gameLink() + '?me=' + encodeURIComponent(name); }
 
   function copyBox(label, link) {
     var btn = h('button', { class: 'btn small gold', type: 'button', text: T.copy });
@@ -217,7 +241,9 @@
         api({ action: 'register', name: name, gender: state.gender, gift: gift }).then(function (res) {
           submit.disabled = false;
           if (!res.ok) { error.textContent = errText(res.error); return; }
-          saveToken(res.token);
+          var shown = res.name ||
+            (nameKey(name) === 'alisa.s' ? 'ალისა' : name.replace(/\s+/g, ' '));
+          rememberMe(res.token, shown);
           loadStatus();
         });
       }
@@ -230,7 +256,7 @@
     show(form);
   }
 
-  function showStatus(s, token) {
+  function showStatus(s) {
     var me = s.me;
     var parts = [];
 
@@ -254,7 +280,7 @@
     if (me.isHost) parts.push(hostPanel(s));
 
     parts.push(h('button', { type: 'button', class: 'btn small green', text: T.refresh, onclick: loadStatus }));
-    parts.push(copyBox(T.myLink, myLink(token)));
+    parts.push(copyBox(T.myLink, myLink(shownName(me.name))));
 
     show.apply(null, parts);
 
@@ -319,12 +345,31 @@
   }
 
   // ---------- flow ----------
+  function onStatus(res) {
+    var stored = localStorage.getItem(NAME_KEY);
+    var name = shownName(res.me.name);
+    // Remember the nickname on this phone only if it is this phone's own player.
+    if (!stored || nameKey(stored) === nameKey(name)) localStorage.setItem(NAME_KEY, name);
+    setUrlName(name);
+    showStatus(res);
+  }
+
   function loadStatus() {
-    var token = localStorage.getItem(TOKEN_KEY);
-    if (!token) { showRegister(); return; }
-    api({ action: 'status', token: token }).then(function (res) {
-      if (res.ok) { showStatus(res, token); return; }
-      if (res.error === 'notFound') { forgetToken(); showRegister(); return; }
+    var id = who();
+    if (!id.name && !id.token) { showRegister(); return; }
+    api(statusRequest(id)).then(function (res) {
+      if (res.ok) { onStatus(res); return; }
+      if (res.error === 'notFound') {
+        var stored = localStorage.getItem(NAME_KEY);
+        if (urlMe() && nameKey(urlMe()) !== nameKey(stored)) {
+          setUrlName('');            // someone typed a nickname that isn't in the game
+          showRegister('notFound');
+        } else {
+          forgetMe();                // the game was reset
+          showRegister();
+        }
+        return;
+      }
       showMessage(errText(res.error));
     });
   }
@@ -334,9 +379,8 @@
     pollTimer = setInterval(function () {
       if (document.visibilityState !== 'visible') return;
       if (app.querySelector('.sure')) return;  // host is deciding, don't redraw
-      var token = localStorage.getItem(TOKEN_KEY);
-      api({ action: 'status', token: token }).then(function (res) {
-        if (res.ok && !app.querySelector('.sure')) showStatus(res, token);
+      api(statusRequest(who())).then(function (res) {
+        if (res.ok && !app.querySelector('.sure')) onStatus(res);
       });
     }, POLL_MS);
   }
@@ -355,7 +399,7 @@
 
   function boot() {
     if (!API) { showMessage(T.errors.notReady); return; }
-    if (getToken()) loadStatus(); else showRegister();
+    loadStatus();
   }
 
   // a few falling snowflakes

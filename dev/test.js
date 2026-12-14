@@ -67,6 +67,30 @@ test('only host can start, needs 3 players, then each sees only own receiver', (
   assert.ok(!JSON.stringify(got).includes('Alisa.s'));
 });
 
+test('private link = nickname; names unique ignoring case and spaces', () => {
+  const b = loadBackend();
+  const hostTok = b.call({ action: 'register', name: 'Alisa.s', gender: 'girl', gift: 'A' }).token;
+  const r = b.call({ action: 'register', name: 'Nino  Beridze', gender: 'girl', gift: 'B' });
+  assert.strictEqual(r.name, 'Nino Beridze');
+  assert.strictEqual(b.call({ action: 'register', name: ' nino beridze ', gender: 'girl', gift: 'x' }).error, 'nameTaken');
+  // anyone can open a player's page by nickname
+  const s = b.call({ action: 'status', name: 'NINO BERIDZE' });
+  assert.ok(s.ok);
+  assert.strictEqual(s.me.name, 'Nino Beridze');
+  assert.strictEqual(b.call({ action: 'status', name: 'Nobody' }).error, 'notFound');
+  // the host page by nickname alone has no host powers…
+  const h1 = b.call({ action: 'status', name: 'ალისა' });
+  assert.strictEqual(h1.me.isHost, false);
+  assert.strictEqual(h1.names, undefined);
+  assert.strictEqual(b.call({ action: 'status', name: 'Alisa.s' }).error, 'notFound');
+  // …but with the hidden token from the host's phone it does
+  const h2 = b.call({ action: 'status', name: 'ალისა', token: hostTok });
+  assert.strictEqual(h2.me.isHost, true);
+  assert.strictEqual(h2.count, 2);
+  // a player's token can't make them host on the host's page
+  assert.strictEqual(b.call({ action: 'status', name: 'ალისა', token: r.token }).me.isHost, false);
+});
+
 test('unknown token -> notFound; resetGame wipes everything', () => {
   const b = loadBackend();
   b.call({ action: 'register', name: 'Nino', gender: 'girl', gift: 'C' });

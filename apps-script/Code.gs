@@ -74,6 +74,20 @@ function clean_(s, max) {
   return String(s || '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+// Names are unique ignoring upper/lower case and extra spaces: "Nino", "nino" and " NINO " are the same.
+function nameKey_(s) { return clean_(s, MAX_NAME).toLowerCase(); }
+
+// The private link is the player's nickname: …/?me=Nino
+function findByName_(name, players) {
+  var key = nameKey_(name);
+  if (!key) return null;
+  players = players || loadPlayers_();
+  for (var i = 0; i < players.length; i++) {
+    if (nameKey_(shownName_(players[i])) === key) return players[i];
+  }
+  return null;
+}
+
 // ---------- actions ----------
 
 function register_(req) {
@@ -93,15 +107,11 @@ function register_(req) {
       if (players[i].isHost) return { ok: false, error: 'nameTaken' };
     }
     name = HOST_DISPLAY_NAME;
-  } else if (RESERVED_NAMES.indexOf(name.toLowerCase()) !== -1) {
+  } else if (RESERVED_NAMES.indexOf(nameKey_(name)) !== -1) {
     return { ok: false, error: 'nameTaken' };
   }
 
-  for (var j = 0; j < players.length; j++) {
-    if (players[j].name.toLowerCase() === name.toLowerCase()) {
-      return { ok: false, error: 'nameTaken' };
-    }
-  }
+  if (findByName_(name, players)) return { ok: false, error: 'nameTaken' };
 
   var player = {
     token: Utilities.getUuid(),
@@ -114,21 +124,25 @@ function register_(req) {
   props_().setProperty('player:' + player.token, JSON.stringify(player));
   addToSheet_(player);
 
-  return { ok: true, token: player.token };
+  return { ok: true, token: player.token, name: shownName_(player) };
 }
 
 function status_(req) {
-  var me = getPlayer_(req.token);
+  // Look the player up by nickname (the private link); old links still work by token.
+  var me = req.name ? findByName_(req.name) : getPlayer_(req.token);
   if (!me) return { ok: false, error: 'notFound' };
+
+  // Host powers need the hidden token from the host's own phone, not just the nickname.
+  var isHost = me.isHost && typeof req.token === 'string' && req.token === me.token;
 
   var started = isStarted_();
   var res = {
     ok: true,
-    me: { name: shownName_(me), gender: me.gender, gift: me.gift, isHost: me.isHost },
+    me: { name: shownName_(me), gender: me.gender, gift: me.gift, isHost: isHost },
     started: started
   };
 
-  if (me.isHost) {
+  if (isHost) {
     var players = loadPlayers_();
     res.count = players.length;
     res.names = players.map(shownName_);
