@@ -13,6 +13,7 @@
     girl: 'გოგო',
     boy: 'ბიჭი',
     giftQ: 'რა საჩუქარი გიყვარს?',
+    manyOk: 'შეგიძლია რამდენიმე მონიშნო ✅',
     pickGender: 'ჯერ აირჩიე: გოგო ხარ თუ ბიჭი 🙂',
     other: 'სხვა — ჩავწერ თვითონ ✏️',
     otherPh: 'ჩაწერე, რა გინდა',
@@ -147,23 +148,26 @@
     return h('div', { class: 'linkbox' }, h('p', { class: 'small-text', text: label }), input, btn);
   }
 
+  // The host's name is shown in Georgian (an older server version sends it in Russian).
+  function shownName(n) { return n === 'Алиса' ? 'ალისა' : n; }
+
   function genderIcon(g) { return g === 'girl' ? '👧' : '👦'; }
 
   // ---------- screens ----------
   function showRegister(errorCode) {
     stopPolling();
-    var state = { gender: '', gift: '', other: false };
+    var state = { gender: '', gifts: [], other: false };
 
     var nameInput = h('input', { id: 'name', type: 'text', maxlength: '40', placeholder: T.namePh, autocomplete: 'off' });
     var giftArea = h('div', { class: 'gifts' }, h('p', { class: 'muted', text: T.pickGender }));
-    var otherInput = h('input', { type: 'text', maxlength: '100', placeholder: T.otherPh, class: 'hidden' });
+    var otherInput = h('input', { type: 'text', maxlength: '150', placeholder: T.otherPh, class: 'hidden' });
     var error = h('p', { class: 'error', role: 'alert', text: errorCode ? errText(errorCode) : '' });
 
     function genderBtn(g) {
       return h('button', {
         type: 'button', class: 'choice gender', 'data-g': g,
         onclick: function () {
-          state.gender = g; state.gift = ''; state.other = false;
+          state.gender = g; state.gifts = []; state.other = false;
           otherInput.classList.add('hidden');
           var all = genderRow.querySelectorAll('.choice');
           for (var i = 0; i < all.length; i++) all[i].classList.toggle('on', all[i].getAttribute('data-g') === g);
@@ -175,18 +179,24 @@
 
     function drawGifts() {
       giftArea.innerHTML = '';
+      giftArea.appendChild(h('p', { class: 'small-text', text: T.manyOk }));
       var items = GIFTS[state.gender].concat([null]);
       items.forEach(function (item) {
         var b = h('button', {
-          type: 'button', class: 'choice gift', text: item || T.other,
+          type: 'button', class: 'choice gift', 'aria-pressed': 'false', text: item || T.other,
           onclick: function () {
-            var all = giftArea.querySelectorAll('.choice');
-            for (var i = 0; i < all.length; i++) all[i].classList.remove('on');
-            b.classList.add('on');
-            state.other = !item;
-            state.gift = item || '';
-            otherInput.classList.toggle('hidden', !!item);
-            if (!item) otherInput.focus();
+            var on = !b.classList.contains('on');
+            b.classList.toggle('on', on);
+            b.setAttribute('aria-pressed', String(on));
+            if (!item) {
+              state.other = on;
+              otherInput.classList.toggle('hidden', !on);
+              if (on) otherInput.focus();
+            } else if (on) {
+              state.gifts.push(item);
+            } else {
+              state.gifts = state.gifts.filter(function (x) { return x !== item; });
+            }
           }
         });
         giftArea.appendChild(b);
@@ -197,7 +207,10 @@
     var form = h('form', {
       onsubmit: function (e) {
         e.preventDefault();
-        var gift = state.other ? otherInput.value.trim() : state.gift;
+        var chosen = state.gifts.slice();
+        var own = otherInput.value.trim();
+        if (state.other && own) chosen.push(own);
+        var gift = chosen.join(', ');
         var name = nameInput.value.trim();
         if (!name || !state.gender || !gift) { error.textContent = errText('fields'); return; }
         submit.disabled = true; error.textContent = '';
@@ -221,14 +234,14 @@
     var me = s.me;
     var parts = [];
 
-    parts.push(h('h2', { text: T.hello + me.name + '! ' + genderIcon(me.gender) }));
+    parts.push(h('h2', { text: T.hello + shownName(me.name) + '! ' + genderIcon(me.gender) }));
 
     if (s.started && s.receiver) {
       parts.push(h('div', { class: 'result' },
         h('p', { text: T.youAreSanta }),
         h('div', { class: 'receiver' },
           h('span', { class: 'big', text: genderIcon(s.receiver.gender) }),
-          h('strong', { text: s.receiver.name })),
+          h('strong', { text: shownName(s.receiver.name) })),
         h('p', { class: 'likes' }, h('span', { text: T.likes }), h('strong', { text: s.receiver.gift })),
         h('p', { class: 'secret', text: T.secret })
       ));
@@ -258,7 +271,7 @@
     panel.appendChild(copyBox(T.shareTitle, gameLink()));
     panel.appendChild(h('p', { class: 'count' }, h('span', { text: T.count }), h('strong', { text: String(s.count) })));
     var list = h('ul', { class: 'names' });
-    s.names.forEach(function (n) { list.appendChild(h('li', { text: '🎅 ' + n })); });
+    s.names.forEach(function (n) { list.appendChild(h('li', { text: '🎅 ' + shownName(n) })); });
     panel.appendChild(h('p', { class: 'label', text: T.players }));
     panel.appendChild(list);
 

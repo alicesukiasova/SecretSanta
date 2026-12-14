@@ -27,13 +27,22 @@ test('register checks fields and names', () => {
   assert.strictEqual(b.call({ action: 'register', name: 'Алиса', gender: 'girl', gift: 'x' }).error, 'nameTaken');
 });
 
-test('Alisa.s becomes host, shown as Алиса; second Alisa.s refused', () => {
+test('several gift categories fit (joined, up to 500 chars)', () => {
+  const b = loadBackend();
+  const many = 'თოჯინები 🪆, წიგნები 📚, ტკბილეული 🍫, სლაიმი 🫧, რბილი სათამაშოები 🧸, ჩემი: ლამაზი რვეული';
+  const t = b.call({ action: 'register', name: 'Mari', gender: 'girl', gift: many }).token;
+  assert.strictEqual(b.call({ action: 'status', token: t }).me.gift, many);
+});
+
+test('Alisa.s becomes host, shown as ალისა; second Alisa.s and both "Алиса"/"ალისა" refused', () => {
   const b = loadBackend();
   const r = b.call({ action: 'register', name: 'Alisa.s', gender: 'girl', gift: 'სლაიმი' });
   assert.ok(r.ok);
   const s = b.call({ action: 'status', token: r.token });
   assert.strictEqual(s.me.isHost, true);
-  assert.strictEqual(s.me.name, 'Алиса');
+  assert.strictEqual(s.me.name, 'ალისა');
+  assert.strictEqual(b.call({ action: 'register', name: 'ალისა', gender: 'girl', gift: 'x' }).error, 'nameTaken');
+  assert.strictEqual(b.sheetRows[0][0], 'ალისა');
   assert.strictEqual(b.call({ action: 'register', name: 'alisa.S', gender: 'girl', gift: 'x' }).error, 'nameTaken');
 });
 
@@ -54,7 +63,7 @@ test('only host can start, needs 3 players, then each sees only own receiver', (
   const names = got.map((s) => s.receiver.name);
   assert.strictEqual(new Set(names).size, 3);
   got.forEach((s) => assert.notStrictEqual(s.receiver.name, s.me.name));
-  assert.ok(names.includes('Алиса'));
+  assert.ok(names.includes('ალისა'));
   assert.ok(!JSON.stringify(got).includes('Alisa.s'));
 });
 

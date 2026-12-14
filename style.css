@@ -95,6 +95,15 @@ input.link { font-size: 13px; color: var(--muted); }
 
 .gifts { display: grid; grid-template-columns: 1fr; gap: 8px; }
 .choice.gift { text-align: left; font-size: 16px; }
+.choice.gift::before {
+  content: ''; display: inline-block; width: 18px; height: 18px; margin-right: 10px;
+  vertical-align: -3px; border: 2px solid #c9b48a; border-radius: 5px; background: #fff;
+}
+.choice.gift.on::before {
+  content: '✓'; border-color: var(--green); background: var(--green);
+  color: #fff; font-size: 14px; line-height: 18px; text-align: center; font-weight: 800;
+}
+.gifts .small-text { margin: 0 0 2px; }
 .gifts + input { margin-top: 10px; }
 
 .btn {

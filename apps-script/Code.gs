@@ -8,11 +8,12 @@
  */
 
 var HOST_SECRET_NAME = 'alisa.s';   // compared in lower case
-var HOST_DISPLAY_NAME = 'Алиса';
+var HOST_DISPLAY_NAME = 'ალისა';
+var RESERVED_NAMES = ['ალისა', 'алиса'];   // kept for the host only
 var MIN_PLAYERS = 3;
 var SHEET_NAME = 'მოთამაშეები';
 var MAX_NAME = 40;
-var MAX_GIFT = 100;
+var MAX_GIFT = 500;   // several gift categories, joined with commas
 
 function doPost(e) {
   var result;
@@ -64,6 +65,9 @@ function getPlayer_(token) {
   return raw ? JSON.parse(raw) : null;
 }
 
+// The host is always shown as HOST_DISPLAY_NAME (also for players saved by older versions).
+function shownName_(p) { return p.isHost ? HOST_DISPLAY_NAME : p.name; }
+
 function isStarted_() { return props_().getProperty('started') === '1'; }
 
 function clean_(s, max) {
@@ -89,8 +93,8 @@ function register_(req) {
       if (players[i].isHost) return { ok: false, error: 'nameTaken' };
     }
     name = HOST_DISPLAY_NAME;
-  } else if (name.toLowerCase() === HOST_DISPLAY_NAME.toLowerCase()) {
-    return { ok: false, error: 'nameTaken' };  // "Алиса" is kept for the host
+  } else if (RESERVED_NAMES.indexOf(name.toLowerCase()) !== -1) {
+    return { ok: false, error: 'nameTaken' };
   }
 
   for (var j = 0; j < players.length; j++) {
@@ -120,21 +124,21 @@ function status_(req) {
   var started = isStarted_();
   var res = {
     ok: true,
-    me: { name: me.name, gender: me.gender, gift: me.gift, isHost: me.isHost },
+    me: { name: shownName_(me), gender: me.gender, gift: me.gift, isHost: me.isHost },
     started: started
   };
 
   if (me.isHost) {
     var players = loadPlayers_();
     res.count = players.length;
-    res.names = players.map(function (p) { return p.name; });
+    res.names = players.map(shownName_);
     res.minPlayers = MIN_PLAYERS;
   }
 
   if (started) {
     var receiver = getPlayer_(props_().getProperty('giftFor:' + me.token));
     if (receiver) {
-      res.receiver = { name: receiver.name, gender: receiver.gender, gift: receiver.gift };
+      res.receiver = { name: shownName_(receiver), gender: receiver.gender, gift: receiver.gift };
     }
   }
   return res;
@@ -187,7 +191,7 @@ function sheet_() {
 }
 
 function addToSheet_(p) {
-  sheet_().appendRow([p.name, p.gender === 'girl' ? 'გოგო' : 'ბიჭი', p.gift, new Date()]);
+  sheet_().appendRow([shownName_(p), p.gender === 'girl' ? 'გოგო' : 'ბიჭი', p.gift, new Date()]);
 }
 
 /**
