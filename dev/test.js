@@ -67,28 +67,49 @@ test('only host can start, needs 3 players, then each sees only own receiver', (
   assert.ok(!JSON.stringify(got).includes('Alisa.s'));
 });
 
-test('private link = nickname; names unique ignoring case and spaces', () => {
+test('private link = nickname + 5 digits; nickname alone or wrong digits do not open it', () => {
   const b = loadBackend();
-  const hostTok = b.call({ action: 'register', name: 'Alisa.s', gender: 'girl', gift: 'A' }).token;
+  const host = b.call({ action: 'register', name: 'Alisa.s', gender: 'girl', gift: 'A' });
   const r = b.call({ action: 'register', name: 'Nino  Beridze', gender: 'girl', gift: 'B' });
   assert.strictEqual(r.name, 'Nino Beridze');
+  assert.match(r.link, /^Nino Beridze-\d{5}$/);
+  assert.match(host.link, /^ალისა-\d{5}$/);
   assert.strictEqual(b.call({ action: 'register', name: ' nino beridze ', gender: 'girl', gift: 'x' }).error, 'nameTaken');
-  // anyone can open a player's page by nickname
-  const s = b.call({ action: 'status', name: 'NINO BERIDZE' });
+
+  // the right link opens the page from any phone, ignoring case/spaces in the nickname
+  const s = b.call({ action: 'status', link: r.link.toUpperCase() });
   assert.ok(s.ok);
   assert.strictEqual(s.me.name, 'Nino Beridze');
-  assert.strictEqual(b.call({ action: 'status', name: 'Nobody' }).error, 'notFound');
-  // the host page by nickname alone has no host powers…
-  const h1 = b.call({ action: 'status', name: 'ალისა' });
+  assert.strictEqual(s.me.link, r.link);
+  // the nickname alone or wrong digits do not
+  const code = r.link.slice(-5);
+  const wrong = String((Number(code) - 10000 + 1) % 90000 + 10000);
+  for (const bad of ['Nino Beridze', 'Nino Beridze-' + wrong, 'Nino Beridze-' + code + '0', 'Nobody-' + code]) {
+    assert.strictEqual(b.call({ action: 'status', link: bad }).error, 'notFound', bad);
+  }
+  // the old nickname-only request is ignored
+  assert.strictEqual(b.call({ action: 'status', name: 'Nino Beridze' }).error, 'notFound');
+
+  // host link without the host's hidden token gives no host powers
+  const h1 = b.call({ action: 'status', link: host.link });
   assert.strictEqual(h1.me.isHost, false);
   assert.strictEqual(h1.names, undefined);
-  assert.strictEqual(b.call({ action: 'status', name: 'Alisa.s' }).error, 'notFound');
-  // …but with the hidden token from the host's phone it does
-  const h2 = b.call({ action: 'status', name: 'ალისა', token: hostTok });
+  assert.strictEqual(b.call({ action: 'status', link: host.link, token: r.token }).me.isHost, false);
+  const h2 = b.call({ action: 'status', link: host.link, token: host.token });
   assert.strictEqual(h2.me.isHost, true);
   assert.strictEqual(h2.count, 2);
-  // a player's token can't make them host on the host's page
-  assert.strictEqual(b.call({ action: 'status', name: 'ალისა', token: r.token }).me.isHost, false);
+  // own phone without the link still works by token
+  assert.strictEqual(b.call({ action: 'status', token: r.token }).me.link, r.link);
+});
+
+test('players saved before links had digits get a code', () => {
+  const b = loadBackend();
+  const t = b.call({ action: 'register', name: 'Old', gender: 'boy', gift: 'B' }).token;
+  const raw = JSON.parse(b.store['player:' + t]); delete raw.code;
+  b.store['player:' + t] = JSON.stringify(raw);
+  const s = b.call({ action: 'status', token: t });
+  assert.match(s.me.link, /^Old-\d{5}$/);
+  assert.ok(b.call({ action: 'status', link: s.me.link }).ok);
 });
 
 test('unknown token -> notFound; resetGame wipes everything', () => {

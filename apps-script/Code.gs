@@ -77,7 +77,6 @@ function clean_(s, max) {
 // Names are unique ignoring upper/lower case and extra spaces: "Nino", "nino" and " NINO " are the same.
 function nameKey_(s) { return clean_(s, MAX_NAME).toLowerCase(); }
 
-// The private link is the player's nickname: …/?me=Nino
 function findByName_(name, players) {
   var key = nameKey_(name);
   if (!key) return null;
@@ -86,6 +85,18 @@ function findByName_(name, players) {
     if (nameKey_(shownName_(players[i])) === key) return players[i];
   }
   return null;
+}
+
+// The private link is the nickname plus 5 random digits: …/?me=Nino-48213
+// The digits can't be guessed, so nobody can open another player's link.
+function newCode_() { return String(Math.floor(10000 + Math.random() * 90000)); }
+function linkOf_(p) { return shownName_(p) + '-' + p.code; }
+
+function findByLink_(link) {
+  var m = /^(.*)-(\d{5})$/.exec(String(link || '').trim());
+  if (!m) return null;
+  var p = findByName_(m[1]);
+  return p && p.code === m[2] ? p : null;
 }
 
 // ---------- actions ----------
@@ -119,26 +130,32 @@ function register_(req) {
     gender: gender,
     gift: gift,
     isHost: isHost,
+    code: newCode_(),
     order: new Date().getTime()
   };
   props_().setProperty('player:' + player.token, JSON.stringify(player));
   addToSheet_(player);
 
-  return { ok: true, token: player.token, name: shownName_(player) };
+  return { ok: true, token: player.token, name: shownName_(player), link: linkOf_(player) };
 }
 
 function status_(req) {
-  // Look the player up by nickname (the private link); old links still work by token.
-  var me = req.name ? findByName_(req.name) : getPlayer_(req.token);
+  // Look the player up by private link (nickname + digits), or by the hidden token on their own phone.
+  var me = req.link ? findByLink_(req.link) : getPlayer_(req.token);
   if (!me) return { ok: false, error: 'notFound' };
 
-  // Host powers need the hidden token from the host's own phone, not just the nickname.
+  if (!me.code) {   // players saved before links had digits
+    me.code = newCode_();
+    props_().setProperty('player:' + me.token, JSON.stringify(me));
+  }
+
+  // Host powers need the hidden token from the host's own phone, not just the link.
   var isHost = me.isHost && typeof req.token === 'string' && req.token === me.token;
 
   var started = isStarted_();
   var res = {
     ok: true,
-    me: { name: shownName_(me), gender: me.gender, gift: me.gift, isHost: isHost },
+    me: { name: shownName_(me), gender: me.gender, gift: me.gift, isHost: isHost, link: linkOf_(me) },
     started: started
   };
 

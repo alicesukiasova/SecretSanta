@@ -3,7 +3,7 @@
 
   var API = window.SECRET_SANTA_API || '';
   var TOKEN_KEY = 'secretSantaToken';
-  var NAME_KEY = 'secretSantaName';
+  var LINK_KEY = 'secretSantaLink';
   var POLL_MS = 15000;
 
   // ---------- texts (Georgian) ----------
@@ -114,49 +114,49 @@
 
   function errText(code) { return T.errors[code] || T.errors.server; }
 
-  // The private link is the nickname: …/?me=Nino
+  // The private link is the nickname plus 5 random digits: …/?me=Nino-48213
   // The hidden token stays on this phone only; the server needs it for the host's Start button.
   var OLD_TOKEN_LINK = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
 
-  function nameKey(s) { return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+  function linkKey(s) { return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
   function urlMe() { return new URLSearchParams(location.search).get('me') || ''; }
 
   function who() {
     var me = urlMe();
     var token = localStorage.getItem(TOKEN_KEY) || '';
-    var name = localStorage.getItem(NAME_KEY) || '';
+    var link = localStorage.getItem(LINK_KEY) || '';
     if (me && OLD_TOKEN_LINK.test(me)) {   // links from the first version
       localStorage.setItem(TOKEN_KEY, me);
-      return { name: '', token: me };
+      return { link: '', token: me };
     }
-    return { name: me || name, token: token };
+    return { link: me || link, token: token };
   }
 
-  function setUrlName(name) {
-    history.replaceState(null, '', name ? location.pathname + '?me=' + encodeURIComponent(name) : location.pathname);
+  function setUrlLink(link) {
+    history.replaceState(null, '', link ? location.pathname + '?me=' + encodeURIComponent(link) : location.pathname);
   }
 
-  function rememberMe(token, name) {
+  function rememberMe(token, link) {
     localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(NAME_KEY, name);
-    setUrlName(name);
+    if (link) localStorage.setItem(LINK_KEY, link);
+    setUrlLink(link);
   }
 
   function forgetMe() {
     localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(NAME_KEY);
-    setUrlName('');
+    localStorage.removeItem(LINK_KEY);
+    setUrlLink('');
   }
 
   function statusRequest(id) {
     var req = { action: 'status' };
-    if (id.name) req.name = id.name;
+    if (id.link) req.link = id.link;
     if (id.token) req.token = id.token;
     return req;
   }
 
   function gameLink() { return location.origin + location.pathname; }
-  function myLink(name) { return gameLink() + '?me=' + encodeURIComponent(name); }
+  function myLink(link) { return gameLink() + '?me=' + encodeURIComponent(link); }
 
   function copyBox(label, link) {
     var btn = h('button', { class: 'btn small gold', type: 'button', text: T.copy });
@@ -241,9 +241,7 @@
         api({ action: 'register', name: name, gender: state.gender, gift: gift }).then(function (res) {
           submit.disabled = false;
           if (!res.ok) { error.textContent = errText(res.error); return; }
-          var shown = res.name ||
-            (nameKey(name) === 'alisa.s' ? 'ალისა' : name.replace(/\s+/g, ' '));
-          rememberMe(res.token, shown);
+          rememberMe(res.token, res.link || '');
           loadStatus();
         });
       }
@@ -280,7 +278,7 @@
     if (me.isHost) parts.push(hostPanel(s));
 
     parts.push(h('button', { type: 'button', class: 'btn small green', text: T.refresh, onclick: loadStatus }));
-    parts.push(copyBox(T.myLink, myLink(shownName(me.name))));
+    if (me.link) parts.push(copyBox(T.myLink, myLink(me.link)));
 
     show.apply(null, parts);
 
@@ -346,24 +344,27 @@
 
   // ---------- flow ----------
   function onStatus(res) {
-    var stored = localStorage.getItem(NAME_KEY);
-    var name = shownName(res.me.name);
-    // Remember the nickname on this phone only if it is this phone's own player.
-    if (!stored || nameKey(stored) === nameKey(name)) localStorage.setItem(NAME_KEY, name);
-    setUrlName(name);
+    var link = res.me.link;
+    if (link) {
+      var stored = localStorage.getItem(LINK_KEY);
+      // Remember the link on this phone only if it is this phone's own player.
+      if (!stored || linkKey(stored) === linkKey(link)) localStorage.setItem(LINK_KEY, link);
+      setUrlLink(link);
+    }
     showStatus(res);
   }
 
   function loadStatus() {
     var id = who();
-    if (!id.name && !id.token) { showRegister(); return; }
+    if (!id.link && !id.token) { showRegister(); return; }
     api(statusRequest(id)).then(function (res) {
       if (res.ok) { onStatus(res); return; }
       if (res.error === 'notFound') {
-        var stored = localStorage.getItem(NAME_KEY);
-        if (urlMe() && nameKey(urlMe()) !== nameKey(stored)) {
-          setUrlName('');            // someone typed a nickname that isn't in the game
-          showRegister('notFound');
+        var stored = localStorage.getItem(LINK_KEY);
+        if (urlMe() && linkKey(urlMe()) !== linkKey(stored)) {
+          setUrlLink('');            // a wrong or guessed link
+          if (stored || localStorage.getItem(TOKEN_KEY)) loadStatus();   // show this phone's own player
+          else showRegister('notFound');
         } else {
           forgetMe();                // the game was reset
           showRegister();
