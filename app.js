@@ -381,7 +381,9 @@
       if (document.visibilityState !== 'visible') return;
       if (app.querySelector('.sure')) return;  // host is deciding, don't redraw
       api(statusRequest(who())).then(function (res) {
-        if (res.ok && !app.querySelector('.sure')) onStatus(res);
+        if (app.querySelector('.sure')) return;
+        if (res.ok) onStatus(res);
+        else if (res.error === 'notFound') loadStatus();   // the game was reset: show the sign-up form
       });
     }, POLL_MS);
   }
